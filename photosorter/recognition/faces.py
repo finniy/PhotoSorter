@@ -7,10 +7,12 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from .profiles import profiles, sensitivity
+from .profiles import profiles
 
 MODELS = Path(__file__).resolve().parents[2] / "models"
-THRESHOLDS = (0.50, 0.39, 0.31)
+DETECTION_THRESHOLD = 0.48
+MATCH_THRESHOLD = 0.39
+MATCH_MARGIN = 0.045
 
 
 def normalized(vector):
@@ -68,13 +70,13 @@ def aligned_face(pixels, points):
     return cv2.warpAffine(pixels, np.array([[a, -b, tx], [b, a, ty]]), (112, 112))
 
 
-def extract(image, level=1, check=None):
+def extract(image, check=None):
     _, encoder = models()
     frame = ImageOps.exif_transpose(image).convert("RGB")
     frame.thumbnail((3200, 3200))
     pixels = np.asarray(frame)
     width, height = frame.size
-    threshold = (0.60, 0.48, 0.38)[level]
+    threshold = DETECTION_THRESHOLD
     detections = list(detect(pixels, 0, 0, threshold))
     if max(width, height) >= 900:
         tile = min(1500, round(max(width, height) * 0.56))
@@ -105,14 +107,13 @@ def extract(image, level=1, check=None):
 
 def reference_faces(path):
     with Image.open(path, formats=["JPEG", "PNG", "HEIF"]) as image:
-        faces = extract(image, 2)
+        faces = extract(image)
     return [(v, cv2.imencode(".jpg", cv2.cvtColor(crop, cv2.COLOR_RGB2BGR))[1].tobytes())
             for v, crop in faces]
 
 
 class Recognizer:
     def __init__(self):
-        self.level = sensitivity()
         self.references = {}
         for profile in profiles():
             if profile.enabled and profile.samples:
@@ -125,16 +126,16 @@ class Recognizer:
 
     def groups(self, image, check=None):
         matched = set()
-        for vector, crop in extract(image, self.level, check):
+        for vector, crop in extract(image, check):
             scores = []
             for name, (samples, center) in self.references.items():
                 score = 0.7 * float((samples @ vector).max()) + 0.3 * float(center @ vector)
                 scores.append((score, name))
             scores.sort(reverse=True)
             best, name = scores[0]
-            if best < THRESHOLDS[self.level]:
+            if best < MATCH_THRESHOLD:
                 continue
-            if len(scores) > 1 and best - scores[1][0] < (0.07, 0.045, 0.03)[self.level]:
+            if len(scores) > 1 and best - scores[1][0] < MATCH_MARGIN:
                 continue
             if name not in matched and len(self.previews[name]) < 5:
                 self.previews[name].append(Image.fromarray(crop))

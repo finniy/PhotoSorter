@@ -1,4 +1,5 @@
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 import re
 
@@ -76,6 +77,23 @@ def metadata_exif(image):
         finally:
             stream.seek(saved)
     return Image.Image.getexif(image)
+
+
+def jpeg_bytes(source):
+    try:
+        with Image.open(source, formats=["HEIF"]) as image:
+            image.load()
+            metadata = {key: image.info[key] for key in ("exif", "icc_profile", "xmp") if image.info.get(key)}
+            if "A" in image.getbands():
+                rgb = Image.new("RGB", image.size, "white")
+                rgb.paste(image, mask=image.getchannel("A"))
+            else:
+                rgb = image.convert("RGB")
+            with BytesIO() as encoded:
+                rgb.save(encoded, format="JPEG", quality=95, **metadata)
+                return encoded.getvalue()
+    except (OSError, ValueError, TypeError, SyntaxError, RuntimeError, OverflowError) as exc:
+        raise OSError(f"Не удалось преобразовать фото в JPEG — {exc}") from exc
 
 
 def heif_image(path, size):

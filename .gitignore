@@ -23,6 +23,11 @@ Desktop.ini
 *.sqlite*
 *.db
 *.log
+*.tmp
+*.bak
+*.orig
+*~
+settings.json
 *.lnk
 .photosorter*
 Отсортировано/
@@ -33,6 +38,7 @@ Desktop.ini
 *.[mM][oO][vV]
 *.[mM][pP]4
 *.[mM]4[vV]
-/matches-*.html
-/unmatched-*.html
-/iphone-*.csv
+matches-*.html
+unmatched-*.html
+*.csv
+*.jsonl

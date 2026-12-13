@@ -3,17 +3,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import re
 
-from photosorter.recognition.duplicates import digest
-from photosorter.recognition.screenshots import is_screen
-from .media_formats import VIDEOS
+from .media_formats import HEIF, VIDEOS
 from .sorter import OUTPUT, analyze
 
 @dataclass
 class Photo:
     path: Path
-    digest: str
+    digest: str | None
     screen: bool
     duplicate: bool = False
+    signature: tuple | None = None
+    damaged: bool = False
 
     @property
     def video(self):
@@ -43,37 +43,48 @@ class Library:
     photos: dict = field(default_factory=dict)
     exact: dict = field(default_factory=dict)
     total: int = 0
+    destination: Path | None = None
+    check_damage: bool = False
+    convert_heif: bool = False
 
-    def inspect(self, path, image):
-        screen = self.options[6] and image is not None and is_screen(path, image)
-        self.photos[path] = Photo(path, digest(path), screen)
+    def needs_jpeg(self, photo):
+        return (self.convert_heif and photo.path.suffix.lower() in HEIF
+                and not photo.duplicate and not photo.damaged)
+
+    @property
+    def result_root(self):
+        return self.destination or self.root
 
     def load(self, task):
-        def progress(i, total, stage):
-            self.total = total
-            task.tick(i, total, stage, self.current)
+        buckets = defaultdict(list)
 
-        def inspect(path, image):
-            self.current = path
-            self.inspect(path, image)
-            photo = self.photos[path]
-            if self.options[5] and not photo.video:
-                group = buckets[photo.digest]
+        def progress(i, total, stage, path):
+            self.total = total
+            task.tick(i, total, stage, path)
+
+        def register(path, checksum, screen, stamp, damaged=False):
+            photo = Photo(path, checksum, screen, signature=stamp, damaged=damaged)
+            self.photos[path] = photo
+            if checksum is not None and not damaged:
+                group = buckets[checksum]
                 photo.duplicate = bool(group)
                 group.append(photo)
                 if len(group) == 2:
                     self.exact[len(self.exact) + 1] = group
 
-        buckets = defaultdict(list)
-
-        self.current = None
-        self.raw, self.faces = analyze(self.root, self.options, progress, self.errors, inspect, task.check)
-        self.photos = {path: self.photos[path] for path, _, _ in self.raw}
+        self.raw, self.faces = analyze(self.root, self.options, progress, self.errors, register, task.check,
+                                       self.check_damage)
 
     def plan(self):
         plan = []
+        only_damaged = self.check_damage and not any(self.options[:3] + self.options[5:7])
         for path, stem, folders in self.raw:
             photo = self.photos[path]
+            if photo.damaged:
+                plan.append(PlannedFile(photo, path.stem, Path("Повреждённые фотографии")))
+                continue
+            if only_damaged:
+                continue
             if photo.duplicate:
                 plan.append(PlannedFile(photo, stem, Path("Дубликаты")))
                 continue

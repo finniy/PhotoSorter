@@ -4,12 +4,13 @@ import hashlib
 import json
 from pathlib import Path
 import stat
+import shutil
 from uuid import uuid4
 
-from photosorter.recognition.duplicates import digest
+from photosorter.recognition.duplicates import digest, signature
 from .sorter import OUTPUT, linked
 from .library import PEOPLE
-from .media_formats import SUPPORTED
+from .media_formats import SUPPORTED, jpeg_bytes
 from PyQt6.QtCore import QFile, QLockFile
 
 JOURNAL = ".photosorter-last.jsonl"
@@ -22,6 +23,16 @@ def hide_journal(path):
         if not ctypes.windll.kernel32.SetFileAttributesW(str(path), flags):
             raise ctypes.WinError()
 
+
+
+def validate_destination(root, source=None):
+    if not root.is_dir() or root.resolve(strict=True) != root:
+        raise OSError(f"Папка назначения недоступна или изменилась. Выберите другую в настройках.\n{root}")
+    output = root / OUTPUT
+    if linked(output) or (output.exists() and not output.is_dir()):
+        raise OSError(f"Невозможно использовать папку результата.\n{output}")
+    if source is not None and source.is_relative_to(output):
+        raise OSError("Папка результата совпадает с исходной или содержит её. Выберите другое место в настройках.")
 
 
 def hide_existing_journal(root):
@@ -43,13 +54,14 @@ def safe_folder(root, relative, created):
     return folder
 
 
-def copy_one(photo, folder, stem, counters):
-    key = (folder, stem, photo.path.suffix)
+def copy_one(photo, folder, stem, counters, convert=False):
+    extension = ".jpg" if convert else photo.path.suffix
+    key = (folder, stem, extension)
     while True:
         number = counters[key]
         counters[key] += 1
         suffix = f"_{number:03}" if number else ""
-        target = folder / (stem + suffix + photo.path.suffix)
+        target = folder / (stem + suffix + extension)
         try:
             stream = target.open("xb")
             break
@@ -58,12 +70,27 @@ def copy_one(photo, folder, stem, counters):
     try:
         checksum = hashlib.sha256()
         with stream, photo.path.open("rb") as source:
-            while chunk := source.read(1024 * 1024):
-                checksum.update(chunk)
-                stream.write(chunk)
-        if checksum.hexdigest() != photo.digest:
+            if photo.signature is not None and signature(photo.path) != photo.signature:
+                raise OSError("Файл изменился после анализа")
+            if convert:
+                if photo.digest is not None:
+                    if hashlib.file_digest(source, "sha256").hexdigest() != photo.digest:
+                        raise OSError("Снимок изменился после анализа")
+                    source.seek(0)
+                data = jpeg_bytes(source)
+                if len(data) > shutil.disk_usage(folder).free:
+                    raise OSError("Недостаточно свободного места для JPEG")
+                checksum.update(data)
+                stream.write(data)
+            else:
+                while chunk := source.read(1024 * 1024):
+                    checksum.update(chunk)
+                    stream.write(chunk)
+        if photo.signature is not None and signature(photo.path) != photo.signature:
+            raise OSError("Файл изменился при копировании")
+        if not convert and photo.digest is not None and checksum.hexdigest() != photo.digest:
             raise OSError("Снимок изменился после анализа")
-        return target
+        return target, checksum.hexdigest()
     except Exception:
         target.unlink(missing_ok=True)
         raise
@@ -109,7 +136,8 @@ def lock_output(root):
 
 
 def save_batch(library, plan, task):
-    root = library.root
+    root = library.result_root
+    validate_destination(root, library.root)
     created = set()
     output = safe_folder(root, Path(), created)
     lock = lock_output(root)
@@ -122,11 +150,11 @@ def save_batch(library, plan, task):
                 task.check()
                 photo = entry.photo
                 try:
-                    if linked(photo.path) or not photo.path.resolve().is_relative_to(root):
+                    if linked(photo.path) or not photo.path.resolve().is_relative_to(library.root):
                         raise OSError("Исходный путь изменился")
                     dest = safe_folder(root, entry.folder, created)
-                    target = copy_one(photo, dest, entry.stem, counters)
-                    record_file(log, output, created, target, photo.digest)
+                    target, checksum = copy_one(photo, dest, entry.stem, counters, library.needs_jpeg(photo))
+                    record_file(log, output, created, target, checksum)
                     task.copies += 1
                     task.done += 1
                 except OSError as exc:
@@ -160,6 +188,7 @@ def save_batch(library, plan, task):
 
 
 def undo(root, task):
+    validate_destination(root)
     output = root / OUTPUT
     journal = output / JOURNAL
     if linked(output) or linked(journal) or not journal.is_file():

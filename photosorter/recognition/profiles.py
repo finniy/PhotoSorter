@@ -7,7 +7,6 @@ import sqlite3
 import numpy as np
 
 DATABASE = Path(os.environ["LOCALAPPDATA"]) / "PhotoSorter" / "buffalo_l.sqlite3"
-LEVELS = ("Строгий", "Сбалансированный", "Максимальный поиск")
 
 
 @dataclass
@@ -32,7 +31,6 @@ def database():
                 person INTEGER REFERENCES person(id) ON DELETE CASCADE,
                 vector BLOB NOT NULL, thumbnail BLOB NOT NULL,
                 UNIQUE(person, vector));
-            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value INTEGER);
         """)
         yield db
 
@@ -65,16 +63,3 @@ def save_profile(profile):
 def delete_profile(pid):
     with database() as db:
         db.execute("DELETE FROM person WHERE id=?", (pid,))
-
-
-def sensitivity():
-    if not DATABASE.exists():
-        return 1
-    with database() as db:
-        row = db.execute("SELECT value FROM settings WHERE key='sensitivity'").fetchone()
-        return row[0] if row else 1
-
-
-def set_sensitivity(level):
-    with database() as db:
-        db.execute("INSERT OR REPLACE INTO settings VALUES('sensitivity',?)", (level,))
