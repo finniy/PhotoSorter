@@ -46,6 +46,14 @@ class Library:
     destination: Path | None = None
     check_damage: bool = False
     convert_heif: bool = False
+    date_grouping: str = "year_month"
+
+    def output_folder(self, folder):
+        if not self.options[0] or self.options[1] or len(folder.parts) != 2:
+            return folder
+        if self.date_grouping == "year":
+            return folder.parent
+        return folder
 
     def needs_jpeg(self, photo):
         return (self.convert_heif and photo.path.suffix.lower() in HEIF
@@ -92,7 +100,7 @@ class Library:
                 plan.append(PlannedFile(photo, stem, Path("Скриншоты")))
                 continue
             if photo.video or not self.options[2]:
-                plan.append(PlannedFile(photo, stem, folders[0]))
+                plan.append(PlannedFile(photo, stem, self.output_folder(folders[0])))
                 continue
 
             primary = folders[0].parent if any(self.options[:2]) else Path("Фото")
@@ -107,7 +115,7 @@ class Library:
                 if self.options[0]:
                     album /= primary.parts[0]
                 shortcuts[album] = None
-            plan.append(PlannedFile(photo, stem, primary, tuple(shortcuts)))
+            plan.append(PlannedFile(photo, stem, self.output_folder(primary), tuple(shortcuts)))
         return plan
 
 

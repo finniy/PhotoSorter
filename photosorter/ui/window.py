@@ -301,9 +301,9 @@ class Window(QWidget):
         except (OSError, ValueError):
             self.apply_settings({})
             self.status.setText("Не удалось прочитать настройки. Использованы значения по умолчанию.")
-        for switch in (*self.switches, self.damage, self.recursive, self.use_file, self.convert_heif, self.light):
+        for switch in (*self.switches, self.damage, self.recursive, self.convert_heif, self.light):
             switch.toggled.connect(self.queue_settings)
-        for combo in (self.media_mode, self.date_source):
+        for combo in (self.media_mode, self.date_grouping):
             combo.currentIndexChanged.connect(self.queue_settings)
 
     def queue_settings(self):
@@ -316,8 +316,7 @@ class Window(QWidget):
             "damage": self.damage.isChecked(),
             "recursive": self.recursive.isChecked(),
             "convert_heif": self.convert_heif.isChecked(),
-            "use_file": self.use_file.isChecked(),
-            "date_source": self.date_source.currentData(),
+            "date_grouping": self.date_grouping.currentData(),
             "media_mode": self.media_mode.currentData(),
             "light": self.light.isChecked(),
             "width": size.width(), "height": size.height(),
@@ -345,10 +344,9 @@ class Window(QWidget):
         self.damage.setChecked(values.get("damage") is True)
         self.recursive.setChecked(values.get("recursive") is not False)
         self.convert_heif.setChecked(values.get("convert_heif") is True)
-        self.use_file.setChecked(values.get("use_file") is not False)
         self.light.setChecked(values.get("light") is True)
         self.theme(self.light.isChecked())
-        for combo, key in ((self.media_mode, "media_mode"), (self.date_source, "date_source")):
+        for combo, key in ((self.media_mode, "media_mode"), (self.date_grouping, "date_grouping")):
             value = values.get(key)
             combo.setCurrentIndex(max(0, combo.findData(value)) if isinstance(value, str) else 0)
         screen = self.screen().availableGeometry()
@@ -558,6 +556,15 @@ class Window(QWidget):
         self.video_hint = card(column, "\ue91b", "Тип файлов", "Выберите файлы для обработки",
                                None, OptionsRow(self.media_mode))
         self.video_hint.setWordWrap(True)
+
+        self.date_grouping = Segments("Папки по дате", [
+            ("Годы и месяцы", "year_month"), ("Только годы", "year")
+        ])
+        self.date_grouping.currentIndexChanged.connect(self.reset)
+        self.grouping_hint = card(column, "\ue787", "Папки по дате", "",
+                                  None, OptionsRow(self.date_grouping))
+        self.grouping_hint.setWordWrap(True)
+
         controls = QWidget()
         controls.setObjectName("destinationActions")
         controls.setStyleSheet("QWidget#destinationActions { background: transparent; }")
@@ -579,19 +586,6 @@ class Window(QWidget):
         self.recursive = Switch("Вложенные папки")
         self.recursive.toggled.connect(self.reset)
         card(column, "\ue838", "Вложенные папки", "Искать фото и видео во всех подпапках", self.recursive)
-
-        self.use_file = Switch("Использовать дату файла")
-        self.use_file.setToolTip("При сортировке по дате используется для файлов без даты съёмки")
-        self.date_source = Segments("Источник даты файла", [
-            ("Дата изменения", "modified"), ("Дата создания", "created")
-        ])
-        self.date_source.currentIndexChanged.connect(self.reset)
-        self.date_options = OptionsRow(self.date_source)
-        card(column, "\ue787", "Использовать дату файла", "Если дата съёмки отсутствует",
-             self.use_file, self.date_options)
-        self.date_options.set_expanded(False)
-        self.use_file.toggled.connect(self.date_options.set_expanded)
-        self.use_file.toggled.connect(self.reset)
 
         self.light = Switch("Светлая тема")
         card(column, "\ue706", "Светлая тема", "Переключить оформление приложения", self.light)
@@ -842,7 +836,13 @@ class Window(QWidget):
             switch.parentWidget().setVisible(mode != "video")
         flags = self.active_methods()
         self.date_description.setText("Год съёмки → город или страна" if all(flags[:2])
-                                      else "Год и месяц съёмки из метаданных")
+                                      else "Разложить фото и видео по дате съёмки")
+        descriptions = {
+            "year_month": "В папке каждого года будут папки по месяцам",
+            "year": "Все файлы за год попадут в одну папку",
+        }
+        self.grouping_hint.setText("При сортировке по месту файлы группируются по годам"
+                                   if flags[1] else descriptions[self.date_grouping.currentData()])
         if mode == "photo":
             self.video_hint.setText("Обрабатываются только фотографии.")
         else:
@@ -876,9 +876,9 @@ class Window(QWidget):
                 self.open_page(2)
                 self.status.setText("Добавьте образцы или включите профиль человека для поиска.")
                 return
-            fallback = self.date_source.currentData() if self.use_file.isChecked() else None
-            self.library = Library(self.root, flags[:3] + [self.recursive.isChecked(), fallback] + flags[3:] + [self.media_mode.currentData()],
+            self.library = Library(self.root, flags[:3] + [self.recursive.isChecked(), "modified"] + flags[3:] + [self.media_mode.currentData()],
                                    destination=self.destination,
+                                   date_grouping=self.date_grouping.currentData(),
                                    check_damage=self.damage.isChecked() and self.media_mode.currentData() != "video",
                                    convert_heif=self.convert_heif.isChecked() and self.media_mode.currentData() != "video")
             self.run_task("analysis", self.library.load)
